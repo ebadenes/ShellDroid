@@ -34,7 +34,7 @@ coroutines = "1.10.2"
 tink = "1.15.0"
 
 # Terminal emulator — Compose-native, same version ConnectBot 4.x uses
-termlib = "0.0.24"
+termlib = "0.1.0"
 
 # Testing
 junit = "4.13.2"

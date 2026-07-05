@@ -86,13 +86,13 @@ fun TerminalKeyBar(
                 haptic(); emulator.dispatchKey(0, VTermKey.ESCAPE)
             }
             KeyBarButton("/", foreground, false, w) {
-                haptic(); emulator.dispatchCharacter(0, '/')
+                haptic(); emulator.dispatchCharacter(0, '/'.code)
             }
             KeyBarButton("|", foreground, false, w) {
-                haptic(); emulator.dispatchCharacter(0, '|')
+                haptic(); emulator.dispatchCharacter(0, '|'.code)
             }
             KeyBarButton("-", foreground, false, w) {
-                haptic(); emulator.dispatchCharacter(0, '-')
+                haptic(); emulator.dispatchCharacter(0, '-'.code)
             }
             KeyBarButton("HOME", foreground, false, w) {
                 haptic(); emulator.dispatchKey(0, VTermKey.HOME)

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -62,6 +61,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.shelldroid.core.ui.R as UiR
+import org.connectbot.terminal.RightAltMode
 import org.connectbot.terminal.Terminal
 
 /**
@@ -91,6 +91,7 @@ fun TerminalScreen(
         .collectAsStateWithLifecycle()
 
     val focusRequester = remember { FocusRequester() }
+
     val modifierManager = remember { ShellDroidModifierManager() }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -104,7 +105,6 @@ fun TerminalScreen(
     var showHackerBar by remember { mutableStateOf(true) }
     var showBackDialog by remember { mutableStateOf(false) }
     var showSnippetPicker by remember { mutableStateOf(false) }
-
     // Keep screen on while in terminal — only when the user has enabled
     // the preference in Settings. Re-keyed on `keepScreenOn` so toggling
     // it from Settings takes effect immediately on return.
@@ -133,7 +133,6 @@ fun TerminalScreen(
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
     val systemImeVisible = imeBottom > 0
-
     // Navigate back when remote shell exits
     val bridgeState by (bridge?.state
         ?: kotlinx.coroutines.flow.MutableStateFlow(TerminalBridge.State.Idle))
@@ -284,12 +283,14 @@ fun TerminalScreen(
                             .padding(start = 16.dp),
                         typeface = Typeface.MONOSPACE,
                         initialFontSize = fontSizeSp.sp,
+                        backgroundColor = Color(skin.background),
+                        foregroundColor = Color(skin.foreground),
                         keyboardEnabled = true,
                         showSoftKeyboard = showSoftKeyboard,
                         focusRequester = focusRequester,
                         forcedSize = null,
                         modifierManager = modifierManager,
-                        onSelectionControllerAvailable = { /* termlib handles selection */ },
+                        rightAltMode = RightAltMode.Meta,
                         onTerminalTap = {
                             if (systemImeVisible) {
                                 // IME open → toggle hacker bar
@@ -331,6 +332,7 @@ fun TerminalScreen(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
+
                 }
 
                 // Hacker keyboard bar with utility buttons
