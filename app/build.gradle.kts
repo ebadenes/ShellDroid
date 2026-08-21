@@ -34,6 +34,17 @@ android {
         }
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("prod") {
+            dimension = "distribution"
+        }
+        create("dev") {
+            dimension = "distribution"
+            applicationId = "dev.ebadenes.shelldroid"
+        }
+    }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
