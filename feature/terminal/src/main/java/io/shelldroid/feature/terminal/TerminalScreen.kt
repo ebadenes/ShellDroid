@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,6 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -63,6 +68,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.shelldroid.core.ui.R as UiR
 import org.connectbot.terminal.RightAltMode
 import org.connectbot.terminal.Terminal
+import kotlin.math.abs
 
 /**
  * Fullscreen terminal — no TopAppBar, no Scaffold. The terminal fills
@@ -88,6 +94,9 @@ fun TerminalScreen(
     val bridge by viewModel.bridge.collectAsStateWithLifecycle()
     val emulator by (bridge?.emulator
         ?: kotlinx.coroutines.flow.MutableStateFlow(null))
+        .collectAsStateWithLifecycle()
+    val terminalModeState by (bridge?.terminalModeState
+        ?: kotlinx.coroutines.flow.MutableStateFlow(TerminalModeState()))
         .collectAsStateWithLifecycle()
 
     val focusRequester = remember { FocusRequester() }
@@ -278,9 +287,6 @@ fun TerminalScreen(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     Terminal(
                         terminalEmulator = em,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 16.dp),
                         typeface = Typeface.MONOSPACE,
                         initialFontSize = fontSizeSp.sp,
                         backgroundColor = Color(skin.background),
@@ -292,13 +298,24 @@ fun TerminalScreen(
                         modifierManager = modifierManager,
                         rightAltMode = RightAltMode.Meta,
                         onTerminalTap = {
-                            if (systemImeVisible) {
-                                // IME open → toggle hacker bar
-                                showHackerBar = !showHackerBar
-                            } else {
-                                // IME closed → show keyboard + bar
-                                showHackerBar = true
-                                forceShowKeyboard()
+                            // termlib fires onTerminalTap for every tap it
+                            // classifies as Undetermined, even when our
+                            // mouseTrackingInput already consumed the event
+                            // (termlib's awaitFirstDown uses
+                            // requireUnconsumed=false). When the remote app
+                            // captures the mouse, the tap was already sent
+                            // as a remote SGR click by mouseTrackingInput —
+                            // swallow the local action so we don't toggle
+                            // the hacker bar / keyboard on remote-clicks.
+                            if (!terminalModeState.mouseTracking) {
+                                if (systemImeVisible) {
+                                    // IME open → toggle hacker bar
+                                    showHackerBar = !showHackerBar
+                                } else {
+                                    // IME closed → show keyboard + bar
+                                    showHackerBar = true
+                                    forceShowKeyboard()
+                                }
                             }
                         },
                         onImeVisibilityChanged = { visible ->
@@ -307,11 +324,28 @@ fun TerminalScreen(
                                 showHackerBar = true
                             }
                         },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 16.dp)
+                            .mouseTrackingInput(
+                                enabled = terminalModeState.mouseTracking,
+                                stepPx = with(LocalDensity.current) { fontSizeSp.sp.toPx() * 1.2f },
+                                cellWidthPx = with(LocalDensity.current) { fontSizeSp.sp.toPx() * 0.6f },
+                                cellHeightPx = with(LocalDensity.current) { fontSizeSp.sp.toPx() * 1.2f },
+                                onWheel = { steps, column, row -> bridge?.sendMouseWheel(steps, column, row) },
+                                onTap = { column, row -> bridge?.sendMouseClick(column, row) },
+                            ),
                         onHyperlinkClick = { url ->
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (_: Throwable) {}
+                            // Same rule as onTerminalTap: when the remote
+                            // captures the mouse, taps are remote SGR
+                            // clicks. Let the click reach the app instead
+                            // of opening local URLs.
+                            if (!terminalModeState.mouseTracking) {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    context.startActivity(intent)
+                                } catch (_: Throwable) {}
+                            }
                         },
                     )
 
@@ -364,4 +398,88 @@ fun TerminalScreen(
             }
         }
     }
+}
+
+private fun Modifier.mouseTrackingInput(
+    enabled: Boolean,
+    stepPx: Float,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
+    onWheel: (Int, Int, Int) -> Unit,
+    onTap: (Int, Int) -> Unit,
+): Modifier {
+    if (!enabled) return this
+
+    return pointerInput(enabled, stepPx, cellWidthPx, cellHeightPx) {
+        val touchSlop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+
+            var lastY = down.position.y
+            var accumulatedDy = 0f
+            var movedBeyondSlop = false
+
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                    ?: event.changes.first()
+
+                if (change.pressed) {
+                    val dy = lastY - change.position.y
+                    lastY = change.position.y
+                    accumulatedDy += dy
+
+                    val movedX = abs(change.position.x - down.position.x)
+                    val movedY = abs(change.position.y - down.position.y)
+                    if (!movedBeyondSlop && (movedX > touchSlop || movedY > touchSlop)) {
+                        movedBeyondSlop = true
+                    }
+
+                    if (movedBeyondSlop && stepPx > 0f) {
+                        val steps = (accumulatedDy / stepPx).toInt()
+                        if (steps != 0) {
+                            val cell = approximateTerminalCell(
+                                x = change.position.x,
+                                y = change.position.y,
+                                cellWidthPx = cellWidthPx,
+                                cellHeightPx = cellHeightPx,
+                            )
+                            onWheel(steps, cell.first, cell.second)
+                            accumulatedDy -= steps * stepPx
+                        }
+                    }
+                    if (change.positionChange() != androidx.compose.ui.geometry.Offset.Zero) {
+                        change.consume()
+                    }
+                } else {
+                    if (!movedBeyondSlop) {
+                        val cell = approximateTerminalCell(
+                            x = change.position.x,
+                            y = change.position.y,
+                            cellWidthPx = cellWidthPx,
+                            cellHeightPx = cellHeightPx,
+                        )
+                        onTap(cell.first, cell.second)
+                    }
+                    change.consume()
+                }
+
+                if (event.changes.all { !it.pressed }) break
+            }
+        }
+    }
+}
+
+private fun approximateTerminalCell(
+    x: Float,
+    y: Float,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
+): Pair<Int, Int> {
+    val safeCellWidth = cellWidthPx.coerceAtLeast(1f)
+    val safeCellHeight = cellHeightPx.coerceAtLeast(1f)
+    val column = (x / safeCellWidth).toInt() + 1
+    val row = (y / safeCellHeight).toInt() + 1
+    return column.coerceAtLeast(1) to row.coerceAtLeast(1)
 }
