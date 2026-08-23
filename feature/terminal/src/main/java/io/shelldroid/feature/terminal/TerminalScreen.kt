@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,10 +29,10 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -57,6 +60,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -67,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.shelldroid.core.ui.R as UiR
 import org.connectbot.terminal.RightAltMode
+import org.connectbot.terminal.SelectionController
 import org.connectbot.terminal.Terminal
 import kotlin.math.abs
 
@@ -78,8 +84,8 @@ import kotlin.math.abs
  *  - **Tap** (IME visible): toggle hacker keyboard bar
  *  - **Back** (IME visible): hide IME
  *  - **Back** (IME hidden): show keep/disconnect dialog
- *  - **Hacker keyboard bar**: ESC, TAB, CTRL, ALT, arrows, symbols,
- *    plus utility buttons: paste, snippets, copy-all, clear, keyboard
+ *  - **Hacker keyboard bar**: ESC, TAB, CTRL, arrows, symbols,
+ *    plus utility buttons: paste, snippets, copy-all, keyboard
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -114,6 +120,7 @@ fun TerminalScreen(
     var showHackerBar by remember { mutableStateOf(true) }
     var showBackDialog by remember { mutableStateOf(false) }
     var showSnippetPicker by remember { mutableStateOf(false) }
+    var selectionController by remember { mutableStateOf<SelectionController?>(null) }
     // Keep screen on while in terminal — only when the user has enabled
     // the preference in Settings. Re-keyed on `keepScreenOn` so toggling
     // it from Settings takes effect immediately on return.
@@ -142,6 +149,7 @@ fun TerminalScreen(
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
     val systemImeVisible = imeBottom > 0
+    val selectionActive = selectionController?.isSelectionActive == true
     // Navigate back when remote shell exits
     val bridgeState by (bridge?.state
         ?: kotlinx.coroutines.flow.MutableStateFlow(TerminalBridge.State.Idle))
@@ -193,12 +201,26 @@ fun TerminalScreen(
 
     // ── Back handler ────────────────────────────────────────────
     // Catches BOTH button-back AND gesture-back (swipe from edge).
-    // IME visible → close IME + hide bar. IME hidden → show dialog.
-    BackHandler(enabled = true) {
+    // The system keyboard toggle owns IME state only. The back action keeps
+    // the historical behavior of dismissing both the IME and hacker bar.
+    fun hideKeyboardOnly() {
+        insetsController?.hide(WindowInsetsCompat.Type.ime())
+        showSoftKeyboard = false
+        modifierManager.reset()
+    }
+
+    fun hideKeyboardAndBar() {
+        hideKeyboardOnly()
+        showHackerBar = false
+    }
+
+    BackHandler(enabled = showSnippetPicker) {
+        showSnippetPicker = false
+    }
+
+    BackHandler(enabled = !showSnippetPicker) {
         if (systemImeVisible) {
-            insetsController?.hide(WindowInsetsCompat.Type.ime())
-            showSoftKeyboard = false
-            showHackerBar = false
+            hideKeyboardAndBar()
         } else {
             showBackDialog = true
         }
@@ -206,13 +228,9 @@ fun TerminalScreen(
 
     fun forceShowKeyboard() {
         showSoftKeyboard = true
+        showHackerBar = true
         try { focusRequester.requestFocus() } catch (_: Throwable) {}
         insetsController?.show(WindowInsetsCompat.Type.ime())
-    }
-
-    fun forceHideKeyboard() {
-        insetsController?.hide(WindowInsetsCompat.Type.ime())
-        showSoftKeyboard = false
     }
 
     // ── Dialogs ─────────────────────────────────────────────────
@@ -239,14 +257,39 @@ fun TerminalScreen(
 
     val snippets by viewModel.snippets.collectAsStateWithLifecycle()
     if (showSnippetPicker) {
-        AlertDialog(
+        Popup(
+            alignment = Alignment.Center,
             onDismissRequest = { showSnippetPicker = false },
-            title = { Text(stringResource(UiR.string.snippets)) },
-            text = {
+            properties = PopupProperties(
+                focusable = false,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(24.dp),
+            ) {
+                Text(
+                    text = stringResource(UiR.string.snippets),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 if (snippets.isEmpty()) {
-                    Text(stringResource(UiR.string.no_snippets_terminal))
+                    Text(
+                        text = stringResource(UiR.string.no_snippets_terminal),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
                 } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .padding(top = 16.dp)
+                            .heightIn(max = 300.dp),
+                    ) {
                         items(snippets, key = { it.id }) { snippet ->
                             ListItem(
                                 headlineContent = { Text(snippet.name) },
@@ -262,13 +305,14 @@ fun TerminalScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSnippetPicker = false }) {
+                TextButton(
+                    onClick = { showSnippetPicker = false },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
                     Text(stringResource(UiR.string.close))
                 }
-            },
-        )
+            }
+        }
     }
 
     // ── Terminal content (fullscreen, no Scaffold) ───────────────
@@ -297,6 +341,7 @@ fun TerminalScreen(
                         forcedSize = null,
                         modifierManager = modifierManager,
                         rightAltMode = RightAltMode.Meta,
+                        onSelectionControllerAvailable = { selectionController = it },
                         onTerminalTap = {
                             // termlib fires onTerminalTap for every tap it
                             // classifies as Undetermined, even when our
@@ -319,9 +364,17 @@ fun TerminalScreen(
                             }
                         },
                         onImeVisibilityChanged = { visible ->
-                            if (visible) {
-                                showSoftKeyboard = true
-                                showHackerBar = true
+                            showSoftKeyboard = preserveImeStateDuringSnippetPicker(
+                                currentRequestedState = showSoftKeyboard,
+                                observedImeState = visible,
+                                snippetPickerVisible = showSnippetPicker,
+                            )
+                            if (!showSnippetPicker) {
+                                if (visible) {
+                                    showHackerBar = true
+                                } else if (!showHackerBar) {
+                                    modifierManager.reset()
+                                }
                             }
                         },
                         modifier = Modifier
@@ -377,22 +430,42 @@ fun TerminalScreen(
                         background = Color(skin.background),
                         foreground = Color(skin.foreground),
                         onRequestShowKeyboard = {
-                            if (systemImeVisible) forceHideKeyboard() else forceShowKeyboard()
+                            if (systemImeVisible) hideKeyboardOnly() else forceShowKeyboard()
                         },
-                        onRequestSnippets = { showSnippetPicker = true },
+                        onRequestSnippets = {
+                            // The picker may cause Android to hide the IME,
+                            // but it must not change hacker-bar visibility.
+                            showHackerBar = true
+                            showSnippetPicker = true
+                        },
                         onPaste = {
                             val text = clipboardManager.getText()?.text ?: return@TerminalKeyBar
-                            bridge?.sendInput(text.toByteArray(Charsets.UTF_8))
+                            val payload = formatPastePayload(
+                                text = text,
+                                bracketedPaste = terminalModeState.bracketedPaste,
+                            )
+                            bridge?.sendInput(payload)
                         },
+                        copyActive = selectionActive,
                         onCopyAll = {
-                            try {
-                                val output = em.getLastCommandOutput()
-                                if (!output.isNullOrEmpty()) {
-                                    clipboardManager.setText(AnnotatedString(output))
+                            when (
+                                resolveCopyAction(
+                                    selectionSupported = selectionController != null,
+                                    selectionActive = selectionController?.isSelectionActive == true,
+                                )
+                            ) {
+                                TerminalCopyAction.START_SELECTION -> selectionController?.startSelection()
+                                TerminalCopyAction.COPY_SELECTION -> selectionController?.copySelection()
+                                TerminalCopyAction.COPY_LAST_OUTPUT -> {
+                                    try {
+                                        val output = em.getLastCommandOutput()
+                                        if (!output.isNullOrEmpty()) {
+                                            clipboardManager.setText(AnnotatedString(output))
+                                        }
+                                    } catch (_: Throwable) {}
                                 }
-                            } catch (_: Throwable) {}
+                            }
                         },
-                        onClear = { em.clearScreen() },
                     )
                 }
             }
