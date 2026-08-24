@@ -131,4 +131,10 @@
     <string name="pin_mismatch">PINs don\'t match</string>
     <string name="use_biometric">Use fingerprint</string>
     <string name="unlock">Unlock</string>
+
+    <string name="composer_hint">Type multiline command…</string>
+    <string name="composer_action_send">Send</string>
+    <string name="composer_add_attachment">Attach file</string>
+    <string name="composer_remove_attachment">Remove %1$s</string>
+    <string name="composer_share_attachments">Share attachments</string>
 </resources>

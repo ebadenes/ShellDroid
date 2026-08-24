@@ -26,11 +26,22 @@ android {
         applicationId = "com.ebadenes.shelldroid"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 5
+        versionCode = 7
         versionName = "1.0.0"
         ndk {
             // Align with :core:ssh-native. We only ship 64-bit.
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("prod") {
+            dimension = "distribution"
+        }
+        create("dev") {
+            dimension = "distribution"
+            applicationId = "dev.ebadenes.shelldroid"
         }
     }
 

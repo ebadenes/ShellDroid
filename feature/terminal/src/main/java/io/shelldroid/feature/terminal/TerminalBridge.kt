@@ -52,6 +52,10 @@ class TerminalBridge(
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    private val terminalModeDetector = TerminalModeDetector()
+    private val _terminalModeState = MutableStateFlow(TerminalModeState())
+    val terminalModeState: StateFlow<TerminalModeState> = _terminalModeState.asStateFlow()
+
     sealed interface State {
         data object Idle : State
         data object Connecting : State
@@ -155,6 +159,7 @@ class TerminalBridge(
                     n > 0 -> {
                         backoffMs = 0
                         val copy = buf.copyOf(n)
+                        terminalModeDetector.consume(copy)?.let { _terminalModeState.value = it }
                         mainHandler.post {
                             try {
                                 em.writeInput(copy, 0, n)
@@ -212,6 +217,8 @@ class TerminalBridge(
     fun detach(disconnectSession: Boolean) {
         val host = hostIdCache
         hostIdCache = null
+        terminalModeDetector.reset()
+        _terminalModeState.value = TerminalModeState()
         // Snapshot jobs/channel BEFORE launching, so the cleanup coroutine
         // can operate on stable references even if a concurrent reattach
         // mutates the fields.
@@ -264,7 +271,50 @@ class TerminalBridge(
         writeChannel.trySend(data)
     }
 
+    /** Sends mouse-wheel events to the remote PTY at the current terminal cell. */
+    fun sendMouseWheel(steps: Int, column: Int, row: Int) {
+        val ch = shellChannel ?: return
+        if (steps == 0) return
+
+        val events = encodeMouseWheelEvents(
+            steps = steps,
+            column = column,
+            row = row,
+            sgrMouse = _terminalModeState.value.sgrMouse,
+            maxEvents = MAX_MOUSE_EVENTS,
+        )
+        scope.launch {
+            for (event in events) {
+                try {
+                    ch.write(event, 0, event.size)
+                } catch (_: Throwable) {
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /** Sends a left mouse click to the remote PTY at the current terminal cell. */
+    fun sendMouseClick(column: Int, row: Int) {
+        val ch = shellChannel ?: return
+        val events = encodeMouseClickEvents(
+            column = column,
+            row = row,
+            sgrMouse = _terminalModeState.value.sgrMouse,
+        )
+        scope.launch {
+            for (event in events) {
+                try {
+                    ch.write(event, 0, event.size)
+                } catch (_: Throwable) {
+                    return@launch
+                }
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "TerminalBridge"
+        private const val MAX_MOUSE_EVENTS = 16
     }
 }
