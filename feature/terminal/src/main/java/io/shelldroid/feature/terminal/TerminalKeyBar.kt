@@ -78,8 +78,8 @@ fun TerminalKeyBar(
     onRequestShowKeyboard: () -> Unit,
     onRequestSnippets: () -> Unit,
     onPaste: () -> Unit = {},
-    onCopyAll: () -> Unit = {},
-    copyActive: Boolean = false,
+    onToggleComposer: () -> Unit = {},
+    composerActive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
@@ -253,6 +253,7 @@ fun TerminalKeyBar(
                                     modifier = Modifier.size(NAV_BUTTON_SIZE),
                                 ) {
                                     invokeKey { emulator.dispatchKey(0, VTermKey.ENTER) }
+                                    showNavPanel = false
                                 }
                                 KeyBarButton(
                                     icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -290,19 +291,19 @@ fun TerminalKeyBar(
                 modifier = w,
             ) { invokeKey { onPaste() } }
             KeyBarButton(
-                icon = Icons.Default.ContentCopy,
-                contentDescription = "Copy",
-                foreground = foreground,
-                active = copyActive,
-                modifier = w,
-            ) { invokeKey { onCopyAll() } }
-            KeyBarButton(
                 icon = Icons.Default.Menu,
                 contentDescription = "Snippets",
                 foreground = foreground,
                 active = false,
                 modifier = w,
             ) { invokeKey { onRequestSnippets() } }
+            KeyBarButton(
+                label = "✎",
+                contentDescription = "Toggle composer",
+                foreground = foreground,
+                active = composerActive,
+                modifier = w,
+            ) { invokeKey { onToggleComposer() } }
             KeyBarButton(
                 icon = if (showAdvancedRow) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                 contentDescription = if (showAdvancedRow) {

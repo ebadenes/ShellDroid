@@ -6,6 +6,8 @@ import android.net.Uri
 import android.graphics.Typeface
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -105,12 +107,27 @@ fun TerminalScreen(
         ?: kotlinx.coroutines.flow.MutableStateFlow(TerminalModeState()))
         .collectAsStateWithLifecycle()
 
+    val composerState by viewModel.composerState.collectAsStateWithLifecycle()
+
     val focusRequester = remember { FocusRequester() }
 
     val modifierManager = remember { ShellDroidModifierManager() }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val view = LocalView.current
+
+    val attachmentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val attachments = uris.mapNotNull { uri ->
+            val displayName = queryDisplayName(context, uri)
+                ?: uri.lastPathSegment
+                ?: return@mapNotNull null
+            ComposerAttachment(uri = uri.toString(), displayName = displayName)
+        }
+        viewModel.onAddAttachments(attachments)
+    }
     val insetsController: WindowInsetsControllerCompat? = remember(context, view) {
         val activity = context as? Activity ?: return@remember null
         WindowCompat.getInsetsController(activity.window, view)
@@ -118,6 +135,7 @@ fun TerminalScreen(
 
     var showSoftKeyboard by remember { mutableStateOf(true) }
     var showHackerBar by remember { mutableStateOf(true) }
+    var showComposer by remember { mutableStateOf(false) }
     var showBackDialog by remember { mutableStateOf(false) }
     var showSnippetPicker by remember { mutableStateOf(false) }
     var selectionController by remember { mutableStateOf<SelectionController?>(null) }
@@ -212,6 +230,7 @@ fun TerminalScreen(
     fun hideKeyboardAndBar() {
         hideKeyboardOnly()
         showHackerBar = false
+        showComposer = false
     }
 
     BackHandler(enabled = showSnippetPicker) {
@@ -229,6 +248,7 @@ fun TerminalScreen(
     fun forceShowKeyboard() {
         showSoftKeyboard = true
         showHackerBar = true
+        showComposer = true
         try { focusRequester.requestFocus() } catch (_: Throwable) {}
         insetsController?.show(WindowInsetsCompat.Type.ime())
     }
@@ -422,6 +442,15 @@ fun TerminalScreen(
 
                 }
 
+                // Multiline composer bar (between terminal and hacker keyboard)
+                AnimatedVisibility(visible = systemImeVisible && showComposer) {
+                    TerminalComposerBar(
+                        state = composerState,
+                        onText = viewModel::onComposerText,
+                        onSubmit = viewModel::submitComposer,
+                    )
+                }
+
                 // Hacker keyboard bar with utility buttons
                 AnimatedVisibility(visible = showHackerBar) {
                     TerminalKeyBar(
@@ -446,26 +475,11 @@ fun TerminalScreen(
                             )
                             bridge?.sendInput(payload)
                         },
-                        copyActive = selectionActive,
-                        onCopyAll = {
-                            when (
-                                resolveCopyAction(
-                                    selectionSupported = selectionController != null,
-                                    selectionActive = selectionController?.isSelectionActive == true,
-                                )
-                            ) {
-                                TerminalCopyAction.START_SELECTION -> selectionController?.startSelection()
-                                TerminalCopyAction.COPY_SELECTION -> selectionController?.copySelection()
-                                TerminalCopyAction.COPY_LAST_OUTPUT -> {
-                                    try {
-                                        val output = em.getLastCommandOutput()
-                                        if (!output.isNullOrEmpty()) {
-                                            clipboardManager.setText(AnnotatedString(output))
-                                        }
-                                    } catch (_: Throwable) {}
-                                }
-                            }
+                        onToggleComposer = {
+                            showComposer = !showComposer
+                            viewModel.setComposerVisible(showComposer)
                         },
+                        composerActive = showComposer,
                     )
                 }
             }
@@ -555,4 +569,19 @@ private fun approximateTerminalCell(
     val column = (x / safeCellWidth).toInt() + 1
     val row = (y / safeCellHeight).toInt() + 1
     return column.coerceAtLeast(1) to row.coerceAtLeast(1)
+}
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+    return try {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    } catch (_: Throwable) {
+        null
+    }
 }

@@ -1,9 +1,12 @@
 package io.shelldroid.feature.terminal
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import io.shelldroid.core.db.AppPreferences
 import io.shelldroid.core.db.dao.HostDao
 import io.shelldroid.core.db.entities.Snippet
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -33,6 +37,7 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class TerminalViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val hostDao: HostDao,
     private val bridgeRegistry: TerminalBridgeRegistry,
     private val snippetRepo: SnippetRepository,
@@ -50,6 +55,118 @@ class TerminalViewModel @Inject constructor(
     /** All snippets, observable for the snippet picker dialog. */
     val snippets: StateFlow<List<Snippet>> = snippetRepo.observeAll()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private val _composerState = MutableStateFlow(initialComposerState())
+    internal val composerState: StateFlow<ComposerState> = _composerState.asStateFlow()
+
+    private val _composerVisible = MutableStateFlow(false)
+    internal val composerVisible: StateFlow<Boolean> = _composerVisible.asStateFlow()
+
+    internal fun onComposerText(text: String) {
+        _composerState.value = reduceText(_composerState.value, text)
+    }
+
+    internal fun onAddAttachments(attachments: List<ComposerAttachment>) {
+        _composerState.value = reduceAddAttachments(_composerState.value, attachments)
+    }
+
+    internal fun onRemoveAttachment(uri: String) {
+        _composerState.value = reduceRemoveAttachment(_composerState.value, uri)
+    }
+
+    internal fun setComposerVisible(visible: Boolean) {
+        _composerVisible.value = visible
+    }
+
+    /**
+     * Read the content of a content [uri]. Returns a [AttachmentContent]
+     * with either text content or base64-encoded binary content.
+     */
+    private sealed class AttachmentContent {
+        data class Text(val content: String) : AttachmentContent()
+        data class Binary(val base64: String, val fileName: String) : AttachmentContent()
+    }
+
+    private fun readAttachmentContent(uri: Uri, displayName: String): AttachmentContent? {
+        return try {
+            val inputStream = context.contentResolver.openInputStream(uri) ?: return null
+            inputStream.use { input ->
+                val bytes = input.readBytes()
+                // Try to decode as UTF-8
+                val text = String(bytes, Charsets.UTF_8)
+                // Validate it's valid UTF-8 by re-encoding and comparing
+                if (text.toByteArray(Charsets.UTF_8).size == bytes.size) {
+                    AttachmentContent.Text(text)
+                } else {
+                    // Binary file (image, etc.) - encode as base64
+                    val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    AttachmentContent.Binary(base64, displayName)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read attachment content", e)
+            null
+        }
+    }
+
+    /**
+     * Submit the composer draft. The text payload is sent through the
+     * bridge after waiting for Running. Attachments are sent via OSC 52
+     * sequence to the remote terminal's clipboard buffer.
+     * Empty drafts with no attachments are no-ops.
+     * Draft and attachments are cleared on successful submit.
+     */
+    internal fun submitComposer() {
+        val state = _composerState.value
+        if (!validateSubmit(state)) return
+
+        val bridge = _bridge.value ?: return
+        viewModelScope.launch {
+            bridge.state.first { it is TerminalBridge.State.Running }
+            
+            // Send text payload
+            val bracketedPaste = bridge.terminalModeState.value.bracketedPaste
+            val textPayload = buildPayload(state, bracketedPaste)
+            if (textPayload.isNotEmpty()) {
+                bridge.sendInput(textPayload)
+                bridge.sendInput("\n".toByteArray(Charsets.UTF_8))
+            }
+            
+            // Send attachments via OSC 52 (clipboard buffer)
+            state.attachments.forEach { attachment ->
+                val uri = Uri.parse(attachment.uri)
+                readAttachmentContent(uri, attachment.displayName)?.let { content ->
+                    when (content) {
+                        is AttachmentContent.Text -> {
+                            // Text files: send via OSC 52 as well
+                            val base64 = android.util.Base64.encodeToString(
+                                content.content.toByteArray(Charsets.UTF_8),
+                                android.util.Base64.NO_WRAP
+                            )
+                            sendOsc52(bridge, base64)
+                        }
+                        is AttachmentContent.Binary -> {
+                            // Binary files (images, PDFs): send via OSC 52
+                            sendOsc52(bridge, content.base64)
+                        }
+                    }
+                }
+            }
+            
+            _composerState.value = reduceClearComposer(state)
+        }
+    }
+
+    /**
+     * Send base64 data to the remote terminal's clipboard via OSC 52 sequence.
+     * Format: ESC ] 52 ; c ; <base64> BEL
+     * The remote agent can read this from the clipboard buffer.
+     */
+    private fun sendOsc52(bridge: TerminalBridge, base64Data: String) {
+        val osc52 = "\u001b]52;c;$base64Data\u0007"
+        bridge.sendInput(osc52.toByteArray(Charsets.UTF_8))
+        bridge.sendInput("\n".toByteArray(Charsets.UTF_8))
+    }
 
     /**
      * Send a snippet's command text into the active shell channel.
@@ -169,5 +286,8 @@ class TerminalViewModel @Inject constructor(
         skinRepository.setFontSize(sp)
     }
 
-    companion object { private const val TAG = "TerminalVM" }
+    companion object {
+        private const val TAG = "TerminalVM"
+        private const val ATTACHMENTS_CACHE_DIR = "composer_attachments"
+    }
 }
