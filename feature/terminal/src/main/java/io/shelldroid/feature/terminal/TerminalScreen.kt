@@ -106,6 +106,9 @@ fun TerminalScreen(
     val terminalModeState by (bridge?.terminalModeState
         ?: kotlinx.coroutines.flow.MutableStateFlow(TerminalModeState()))
         .collectAsStateWithLifecycle()
+    val contextualKeys by (bridge?.contextualKeys
+        ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList<io.shelldroid.core.ssh.ContextualKey>()))
+        .collectAsStateWithLifecycle()
 
     val composerState by viewModel.composerState.collectAsStateWithLifecycle()
 
@@ -248,7 +251,6 @@ fun TerminalScreen(
     fun forceShowKeyboard() {
         showSoftKeyboard = true
         showHackerBar = true
-        showComposer = true
         try { focusRequester.requestFocus() } catch (_: Throwable) {}
         insetsController?.show(WindowInsetsCompat.Type.ime())
     }
@@ -480,6 +482,8 @@ fun TerminalScreen(
                             viewModel.setComposerVisible(showComposer)
                         },
                         composerActive = showComposer,
+                        contextualKeys = contextualKeys,
+                        onSendContextualKey = { bridge?.sendInput(it) },
                     )
                 }
             }

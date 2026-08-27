@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -78,6 +79,7 @@ fun SettingsScreen(
     var showThemeModePicker by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showAutoLockPicker by remember { mutableStateOf(false) }
+    var herdrPrefixInput by remember(state.herdrPrefix) { mutableStateOf(state.herdrPrefix) }
 
     if (showSkinPicker) {
         AlertDialog(
@@ -312,6 +314,30 @@ fun SettingsScreen(
                     viewModel.setKeepScreenOn(!state.keepScreenOn)
                 },
             )
+
+            ListItem(
+                headlineContent = { Text("Enable Herdr integration") },
+                supportingContent = { Text("Detect running Herdr sessions before connecting") },
+                trailingContent = { Switch(checked = state.herdrEnabled, onCheckedChange = viewModel::setHerdrEnabled) },
+                modifier = Modifier.clickable { viewModel.setHerdrEnabled(!state.herdrEnabled) },
+            )
+
+            if (state.herdrEnabled) {
+                OutlinedTextField(
+                    value = herdrPrefixInput,
+                    onValueChange = {
+                        herdrPrefixInput = it
+                        viewModel.setHerdrPrefix(it)
+                    },
+                    label = { Text("Herdr prefix") },
+                    supportingText = { Text("Ctrl+B, Ctrl+A, Alt+X, or F12") },
+                    isError = herdrPrefixInput != state.herdrPrefix,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
 
             HorizontalDivider()
 

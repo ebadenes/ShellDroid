@@ -93,6 +93,7 @@ dependencies {
     implementation(project(":feature:terminal"))
     implementation(project(":feature:snippets"))
     implementation(project(":feature:portforward"))
+    implementation(project(":feature:herdr"))
     implementation(project(":service:session"))
 
     implementation(platform(libs.androidx.compose.bom))

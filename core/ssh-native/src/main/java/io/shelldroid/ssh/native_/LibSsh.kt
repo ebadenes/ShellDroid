@@ -49,6 +49,7 @@ object LibSsh {
     @JvmStatic external fun nativeRequestPty(channelPtr: Long, term: String, cols: Int, rows: Int): Int
     @JvmStatic external fun nativeChangePtySize(channelPtr: Long, cols: Int, rows: Int): Int
     @JvmStatic external fun nativeShell(channelPtr: Long): Int
+    @JvmStatic external fun nativeRequestExec(channelPtr: Long, command: String): Int
     @JvmStatic external fun nativeChannelRead(channelPtr: Long, buffer: ByteArray, isStderr: Int): Int
     @JvmStatic external fun nativeChannelReadTimeout(channelPtr: Long, buffer: ByteArray, isStderr: Int, timeoutMs: Int): Int
     @JvmStatic external fun nativeChannelReadNonblocking(channelPtr: Long, buffer: ByteArray, isStderr: Int): Int

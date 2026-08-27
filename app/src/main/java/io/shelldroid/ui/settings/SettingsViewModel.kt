@@ -18,6 +18,8 @@ import io.shelldroid.core.ui.ThemeMode
 import io.shelldroid.feature.terminal.skin.BuiltInSkins
 import io.shelldroid.feature.terminal.skin.TerminalSkin
 import io.shelldroid.feature.terminal.skin.TerminalSkinRepository
+import io.shelldroid.feature.herdr.DEFAULT_HERDR_PREFIX
+import io.shelldroid.feature.herdr.normalizeHerdrPrefix
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -35,6 +37,8 @@ data class SettingsState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val keepScreenOn: Boolean = false,
+    val herdrEnabled: Boolean = false,
+    val herdrPrefix: String = DEFAULT_HERDR_PREFIX,
     val pinLockEnabled: Boolean = false,
     val autoLockMode: AutoLockMode = AutoLockMode.SYSTEM_SCREEN_OFF,
     val appVersion: String = "0.1.0-alpha",
@@ -65,6 +69,8 @@ class SettingsViewModel @Inject constructor(
                 pinLockEnabled = lockManager.isLockEnabled(),
                 keepScreenOn = appPreferences.keepScreenOnFlow.first(),
                 autoLockMode = lockManager.getAutoLockMode(),
+                herdrEnabled = appPreferences.herdrEnabledFlow.first(),
+                herdrPrefix = normalizeHerdrPrefix(appPreferences.herdrPrefixFlow.first()) ?: DEFAULT_HERDR_PREFIX,
             )
         }
     }
@@ -111,6 +117,18 @@ class SettingsViewModel @Inject constructor(
     fun setKeepScreenOn(on: Boolean) {
         _state.value = _state.value.copy(keepScreenOn = on)
         viewModelScope.launch { appPreferences.setKeepScreenOn(on) }
+    }
+
+    fun setHerdrEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(herdrEnabled = enabled)
+        viewModelScope.launch { appPreferences.setHerdrEnabled(enabled) }
+    }
+
+    /** Invalid text leaves the persisted, terminal-safe prefix unchanged. */
+    fun setHerdrPrefix(value: String) {
+        val prefix = normalizeHerdrPrefix(value) ?: return
+        _state.value = _state.value.copy(herdrPrefix = prefix)
+        viewModelScope.launch { appPreferences.setHerdrPrefix(prefix) }
     }
 
     /**

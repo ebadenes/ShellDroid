@@ -30,6 +30,7 @@ include(":feature:identities")
 include(":feature:terminal")
 include(":feature:snippets")
 include(":feature:portforward")
+include(":feature:herdr")
 
 // Service modules
 include(":service:session")

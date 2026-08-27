@@ -11,6 +11,7 @@ import io.shelldroid.core.db.AppPreferences
 import io.shelldroid.core.db.dao.HostDao
 import io.shelldroid.core.db.entities.Snippet
 import io.shelldroid.core.ssh.PendingAutoCommand
+import io.shelldroid.core.ssh.PendingContextualKeys
 import io.shelldroid.feature.snippets.data.SnippetRepository
 import io.shelldroid.feature.terminal.skin.TerminalSkin
 import io.shelldroid.feature.terminal.skin.TerminalSkinRepository
@@ -235,6 +236,7 @@ class TerminalViewModel @Inject constructor(
 
         val b = bridgeRegistry.getOrCreate(hostId)
         _bridge.value = b
+        b.captureContextualKeys(PendingContextualKeys.take(hostId))
         val currentSkin = skinRepository.current()
         b.attach(
             hostId = hostId,
@@ -245,9 +247,8 @@ class TerminalViewModel @Inject constructor(
             ansiPalette = currentSkin.ansi,
         )
 
-        // Pending auto-command / dispatched snippet — drained by
-        // TerminalScreen via repeatOnLifecycle(STARTED) so warm re-entry
-        // after the user ran a snippet from SnippetsScreen also picks up.
+        // Pending auto-commands stay lifecycle-driven so a snippet dispatched
+        // after a warm re-entry is delivered to the running bridge.
     }
 
     /**

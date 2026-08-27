@@ -474,6 +474,18 @@ Java_io_shelldroid_ssh_native_1_LibSsh_nativeShell(JNIEnv* env, jclass clazz, jl
 }
 
 JNIEXPORT jint JNICALL
+Java_io_shelldroid_ssh_native_1_LibSsh_nativeRequestExec(JNIEnv* env, jclass clazz,
+        jlong channelPtr, jstring command) {
+    (void)clazz;
+    ssh_channel c = (ssh_channel)(intptr_t)channelPtr;
+    if (!c || !command) return SSH_ERROR;
+    const char* cmd = (*env)->GetStringUTFChars(env, command, NULL);
+    int rc = ssh_channel_request_exec(c, cmd);
+    (*env)->ReleaseStringUTFChars(env, command, cmd);
+    return rc;
+}
+
+JNIEXPORT jint JNICALL
 Java_io_shelldroid_ssh_native_1_LibSsh_nativeChannelRead(JNIEnv* env, jclass clazz,
         jlong channelPtr, jbyteArray buffer, jint isStderr) {
     (void)clazz;

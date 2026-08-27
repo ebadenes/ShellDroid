@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.ui.graphics.Color
+import io.shelldroid.core.ssh.ContextualKey
 import io.shelldroid.core.ssh.ShellChannel
 import io.shelldroid.core.ssh.SshSessionManager
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +56,9 @@ class TerminalBridge(
     private val terminalModeDetector = TerminalModeDetector()
     private val _terminalModeState = MutableStateFlow(TerminalModeState())
     val terminalModeState: StateFlow<TerminalModeState> = _terminalModeState.asStateFlow()
+
+    private val contextualKeyState = TerminalContextualKeys()
+    val contextualKeys: StateFlow<List<ContextualKey>> = contextualKeyState.keys
 
     sealed interface State {
         data object Idle : State
@@ -155,8 +159,8 @@ class TerminalBridge(
                     Log.e(TAG, "reader error", t)
                     break
                 }
-                when {
-                    n > 0 -> {
+                when (terminalReadAction(n)) {
+                    TerminalReadAction.DATA -> {
                         backoffMs = 0
                         val copy = buf.copyOf(n)
                         terminalModeDetector.consume(copy)?.let { _terminalModeState.value = it }
@@ -168,7 +172,11 @@ class TerminalBridge(
                             }
                         }
                     }
-                    n == 0 -> {
+                    TerminalReadAction.RETRY -> {
+                        if (backoffMs < 50) backoffMs += 1
+                        delay(backoffMs.toLong())
+                    }
+                    TerminalReadAction.CHECK_EOF -> {
                         if (ch.isEof()) {
                             Log.d(TAG, "reader: EOF")
                             break
@@ -176,13 +184,14 @@ class TerminalBridge(
                         if (backoffMs < 50) backoffMs += 1
                         delay(backoffMs.toLong())
                     }
-                    else -> {
+                    TerminalReadAction.TERMINATE -> {
                         Log.d(TAG, "reader: read=$n, exiting")
                         break
                     }
                 }
             }
             _state.value = State.Closed
+            contextualKeyState.clear()
             // Shell exited — the session is dead. Clean up so the FGS
             // notification disappears and activeCountFlow drops to 0.
             val host = hostIdCache
@@ -217,6 +226,7 @@ class TerminalBridge(
     fun detach(disconnectSession: Boolean) {
         val host = hostIdCache
         hostIdCache = null
+        contextualKeyState.clear()
         terminalModeDetector.reset()
         _terminalModeState.value = TerminalModeState()
         // Snapshot jobs/channel BEFORE launching, so the cleanup coroutine
@@ -269,6 +279,11 @@ class TerminalBridge(
      */
     fun sendInput(data: ByteArray) {
         writeChannel.trySend(data)
+    }
+
+    /** Retain launch-time contextual controls for this bridge's lifetime. */
+    fun captureContextualKeys(keys: List<ContextualKey>) {
+        contextualKeyState.capture(keys)
     }
 
     /** Sends mouse-wheel events to the remote PTY at the current terminal cell. */

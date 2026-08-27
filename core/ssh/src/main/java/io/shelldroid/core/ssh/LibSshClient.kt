@@ -172,6 +172,39 @@ class LibSshClient internal constructor() {
         }
 
     /**
+     * Runs a bounded non-PTY exec channel. It is deliberately separate from
+     * the interactive shell: callers must never write discovery commands into
+     * a user's terminal stream.
+     */
+    suspend fun exec(command: String, maxBytes: Int = 64 * 1024): String = sessionMutex.withLock {
+        require(maxBytes in 1..(1024 * 1024)) { "invalid exec output limit" }
+        withContext(Dispatchers.IO) {
+            val s = sessionPtr
+            require(s != 0L) { "not connected" }
+            val ch = LibSsh.nativeNewChannel(s)
+            if (ch == 0L) throw SshConnectException.Unknown("ssh_channel_new() returned null")
+            try {
+                check(LibSsh.nativeOpenSession(ch) == LibSsh.SSH_OK) { "open_session failed" }
+                check(LibSsh.nativeRequestExec(ch, command) == LibSsh.SSH_OK) { "request_exec failed" }
+                val output = ArrayList<Byte>()
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val read = LibSsh.nativeChannelReadTimeout(ch, buffer, 0, 5_000)
+                    if (read > 0) {
+                        if (output.size + read > maxBytes) throw SshConnectException.Unknown("exec output too large")
+                        repeat(read) { output += buffer[it] }
+                    } else if (LibSsh.nativeChannelIsEof(ch) != 0) break
+                    else if (read < 0) throw SshConnectException.Unknown("exec read failed")
+                }
+                output.toByteArray().toString(Charsets.UTF_8)
+            } finally {
+                LibSsh.nativeChannelClose(ch)
+                LibSsh.nativeChannelFree(ch)
+            }
+        }
+    }
+
+    /**
      * Opens a direct-tcpip channel for LOCAL port forwarding.
      * The returned [ForwardChannel] can read/write data between the local
      * socket and the remote endpoint.
@@ -249,11 +282,11 @@ class ShellChannel internal constructor(
         }
 
     /**
-     * Non-blocking read that returns the number of bytes read, 0 if no
-     * data is buffered yet (caller should poll again after a short
-     * sleep), or negative on error. Hold time inside libssh is very
-     * short so writers rarely block on the session mutex. Matches the
-     * JuiceSSH pattern.
+     * Non-blocking read that returns bytes read, [SSH_AGAIN] when no data
+     * is available yet, 0 when libssh returns zero, or another negative
+     * value on error. The caller must retry [SSH_AGAIN] cooperatively.
+     * Hold time inside libssh is very short so writers rarely block on the
+     * session mutex. Matches the JuiceSSH pattern.
      */
     suspend fun readStdoutNonblocking(buf: ByteArray): Int =
         sessionMutex.withLock {
@@ -262,6 +295,10 @@ class ShellChannel internal constructor(
                 else LibSsh.nativeChannelReadNonblocking(channelPtr, buf, 0)
             }
         }
+
+    companion object {
+        const val SSH_AGAIN = LibSsh.SSH_AGAIN
+    }
 
     suspend fun isEof(): Boolean =
         sessionMutex.withLock {
