@@ -83,9 +83,17 @@ REGLAS:
 ## Fase 3 — Build firmado reproducible
 
 REGLAS:
-- Un único script `release.sh` que: sourcea `.env`, valida el keystore/alias,
-  y corre el bundle dentro del contenedor de build. Un comando, sin pasos manuales
-  que olvidar.
+- Un único script `release.sh` que: sourcea `.env`, valida el keystore/alias y
+  el fingerprint público esperado, y corre exactamente
+  `:app:bundleProdRelease` dentro del contenedor de build. El único AAB publicable
+  queda en `app/build/outputs/bundle/prodRelease/app-prod-release.aab`.
+- `SHELLDROID_UPLOAD_CERT_SHA256` contiene el fingerprint SHA-256 del certificado
+  de upload (no es un secreto). El script debe comprobarlo tanto contra el alias
+  `upload` como contra el AAB resultante; nunca imprimas contraseñas.
+- Para inspeccionar un bundle existente sin build, upload ni credenciales de firma:
+  `SHELLDROID_UPLOAD_CERT_SHA256=<fingerprint> bash ./release.sh --verify`.
+  Este modo valida la ruta de `prodRelease`, la entrada de firma del AAB y el
+  certificado. `--dry-run` es un alias local de `--verify`, no interactúa con Play.
 - Si el build corre en Docker con el proyecto montado en `/work`, el keystore
   debe estar DENTRO del proyecto (gitignoreado) para que el contenedor lo vea, y
   la ruta del `.env` debe ser relativa a la raíz.
@@ -93,8 +101,8 @@ REGLAS:
   - existe y es reciente
   - firmado: `META-INF/*.RSA` presente; `keytool -printcert -jarfile X.aab`
     muestra el cert correcto (Owner + SHA256)
-  - sin rastro de la versión vieja (`strings` del manifest no debe contener
-    el versionName anterior → descarta build cacheado)
+  - el script debe tomar la versión desde `app/build.gradle.kts`; no imprimas ni
+    mantengas `versionCode`/`versionName` duplicados en scripts.
 - Guardá el SHA256 del upload cert: Play lo valida en cada subida.
 
 ---

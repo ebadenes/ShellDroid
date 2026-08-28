@@ -32,16 +32,15 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 # Reuses the same service account that already has access to this app's console.
-DEFAULT_SA_JSON = "/home/errante/homedir-es-18c5091cc31d.json"
 DEFAULT_PACKAGE = "com.ebadenes.shelldroid"
-DEFAULT_AAB = "app/build/outputs/bundle/release/app-release.aab"
+DEFAULT_AAB = "app/build/outputs/bundle/prodRelease/app-prod-release.aab"
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--sa-json", default=os.environ.get("GOOGLE_PLAY_SA_JSON", DEFAULT_SA_JSON)
+        "--sa-json", default=os.environ.get("GOOGLE_PLAY_SA_JSON")
     )
     parser.add_argument(
         "--package", default=os.environ.get("GOOGLE_PLAY_PACKAGE", DEFAULT_PACKAGE)
@@ -74,8 +73,11 @@ def main() -> int:
     if not aab_path.exists():
         print(f"ERROR: AAB not found at {aab_path}", file=sys.stderr)
         return 1
+    if not args.sa_json:
+        print("ERROR: --sa-json or GOOGLE_PLAY_SA_JSON is required", file=sys.stderr)
+        return 1
     if not Path(args.sa_json).exists():
-        print(f"ERROR: SA JSON not found at {args.sa_json}", file=sys.stderr)
+        print("ERROR: service-account JSON file not found", file=sys.stderr)
         return 1
     if args.status == "inProgress" and not args.user_fraction:
         print("ERROR: --user-fraction required when status=inProgress", file=sys.stderr)
