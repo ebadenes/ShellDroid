@@ -66,3 +66,5 @@ release.keystore.properties
 # Local tooling cache
 .atl/
 __pycache__/
+.codegraph/
+openspec/
